@@ -13,6 +13,9 @@ function AsyncSearch({ placeholder, load, renderItem, onPick, clearOnPick = true
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [failed, setFailed] = useState(false);
+  // Enter takes the highlighted line only once the user chose it with the arrow keys: a scanner's Enter on a list of
+  // sizes sharing one code must not add the first size by itself
+  const [moved, setMoved] = useState(false);
   const box = useRef();
   const latest = useRef(0); // a slow answer for an older text must not replace the newer one
   useEffect(() => {
@@ -20,7 +23,7 @@ function AsyncSearch({ placeholder, load, renderItem, onPick, clearOnPick = true
     const ask = ++latest.current;
     setFailed(false);
     if (!term) { setItems([]); return; }
-    const t = setTimeout(() => load(term).then((r) => { if (ask !== latest.current) return; setItems(r); setActive(0); setOpen(true); setLoadedFor(term); }).catch(() => { if (ask === latest.current) { setFailed(true); setOpen(true); } }), 200);
+    const t = setTimeout(() => load(term).then((r) => { if (ask !== latest.current) return; setItems(r); setActive(0); setMoved(false); setOpen(true); setLoadedFor(term); }).catch(() => { if (ask === latest.current) { setFailed(true); setOpen(true); } }), 200);
     return () => clearTimeout(t);
   }, [q]); // eslint-disable-line
   useEffect(() => {
@@ -28,7 +31,8 @@ function AsyncSearch({ placeholder, load, renderItem, onPick, clearOnPick = true
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, []);
-  const pick = (it) => { onPick(it); if (clearOnPick) setQ(''); setOpen(false); };
+  // after a pick everything starts over, so the next scan of the same code is looked up afresh
+  const pick = (it) => { onPick(it); if (clearOnPick) setQ(''); setOpen(false); setItems([]); setLoadedFor(''); setActive(0); setMoved(false); };
   return (
     <div ref={box} className={cx('relative', className)}>
       <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
@@ -36,13 +40,13 @@ function AsyncSearch({ placeholder, load, renderItem, onPick, clearOnPick = true
         autoFocus={autoFocus} value={q} placeholder={placeholder}
         onChange={(e) => setQ(e.target.value)} onFocus={() => items.length && setOpen(true)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, items.length - 1)); }
-          if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); setMoved(true); setActive((a) => Math.min(a + 1, items.length - 1)); }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setMoved(true); setActive((a) => Math.max(a - 1, 0)); }
           if (e.key !== 'Enter') return;
           e.preventDefault();
           const term = q.trim();
           if (!term) return;
-          if (loadedFor === term && items[active] && !exact) { pick(items[active]); return; }
+          if (open && loadedFor === term && items[active] && (moved || !exact)) { pick(items[active]); return; }
           // a barcode scanner types the code then Enter at once: look it up now and add the exact match directly
           const ask = ++latest.current;
           setFailed(false);
@@ -52,9 +56,9 @@ function AsyncSearch({ placeholder, load, renderItem, onPick, clearOnPick = true
             // one of them has the code as its own SKU (another product only carried it as a barcode)
             const same = exact ? r.filter((x) => exact(x, term)) : [];
             const preferred = same.filter((x) => prefer?.(x, term));
-            const hit = same.length === 1 ? same[0] : preferred.length === 1 ? preferred[0] : same.length ? null : (r.length === 1 ? r[0] : loadedFor === term ? r[active] : null);
+            const hit = same.length === 1 ? same[0] : preferred.length === 1 ? preferred[0] : same.length ? null : (r.length === 1 ? r[0] : null);
             if (hit) { pick(hit); return; }
-            setItems(r); setActive(0); setOpen(true); setLoadedFor(term);
+            setItems(r); setActive(0); setMoved(false); setOpen(true); setLoadedFor(term);
             if (!r.length) onNoMatch?.(term, () => setQ(''));
           }).catch(() => { if (ask === latest.current) { setFailed(true); setOpen(true); } });
         }}
