@@ -48,8 +48,11 @@ function AsyncSearch({ placeholder, load, renderItem, onPick, clearOnPick = true
           setFailed(false);
           load(term).then((r) => {
             if (ask !== latest.current) return;
+            // one exact match: added at once. Several (sizes sharing one code): the list opens to choose, unless exactly
+            // one of them has the code as its own SKU (another product only carried it as a barcode)
             const same = exact ? r.filter((x) => exact(x, term)) : [];
-            const hit = same.length === 1 ? same[0] : same.find((x) => prefer?.(x, term)) || (r.length === 1 ? r[0] : loadedFor === term ? r[active] : null);
+            const preferred = same.filter((x) => prefer?.(x, term));
+            const hit = same.length === 1 ? same[0] : preferred.length === 1 ? preferred[0] : same.length ? null : (r.length === 1 ? r[0] : loadedFor === term ? r[active] : null);
             if (hit) { pick(hit); return; }
             setItems(r); setActive(0); setOpen(true); setLoadedFor(term);
             if (!r.length) onNoMatch?.(term, () => setQ(''));
