@@ -132,6 +132,12 @@ async function saveProduct(body, staff, id = null) {
       const [dup] = await t.query('select id, name from products where sku = $1 and ($2::int is null or id <> $2) union all select product_id, sku from variations where sku = $1 limit 1', [data.sku, id]);
       if (dup && dup.id !== id) fail(400, `SKU ${data.sku} is already used by "${dup.name}"`);
     }
+    // a code corrected in the SKU box: the barcode box, when it held the same old code, follows (otherwise the old,
+    // wrong code stayed in it and the scanner still found this product with it)
+    if (id && data.sku !== undefined) {
+      const [was] = await t.query('select sku, barcode from products where id = $1', [id]);
+      if (was && was.barcode && was.barcode === was.sku && (data.barcode === undefined || data.barcode === was.barcode)) data.barcode = data.sku || null;
+    }
     // a barcode typed or scanned into a product must not already be another product's code (the scan would find both)
     if (data.barcode) {
       const [old] = id ? await t.query('select barcode from products where id = $1', [id]) : [];
