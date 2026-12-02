@@ -165,9 +165,15 @@ reports.get('/sales/export', requireStaff('manager'), async (c) => {
 });
 
 /** Supplier invoices received in the period: products, VAT, other charges (delivery, tips…), total */
+const PO_DAY = `(coalesce(po.received_at, po.created_at) at time zone ${TZ})`;
+// a category with its sub-categories (Perfumes takes Men's perfumes, Women's perfumes…)
+const inCategory = (productId, param) => `exists (select 1 from product_categories fc where fc.product_id = ${productId} and fc.category_id in (
+  with recursive tree as (select id from categories where id = ${param} union all select c.id from categories c join tree on c.parent_id = tree.id) select id from tree))`;
+const poFilters = (c) => [Number(c.req.query('supplier')) || null, Number(c.req.query('category')) || null];
+
 async function purchasesReport(c) {
   const { from, to } = range(c);
-  const day = `(coalesce(po.received_at, po.created_at) at time zone ${TZ})`;
+  const day = PO_DAY;
   return query(`
     select po.id, po.number, ${day}::date::text date, coalesce(s.name, '') supplier, po.status, coalesce(po.notes, '') notes,
       (select coalesce(sum((i->>'qty')::numeric), 0) from jsonb_array_elements(po.items) i)::int units,
@@ -177,12 +183,45 @@ async function purchasesReport(c) {
       po.total::float8 total
     from purchase_orders po left join suppliers s on s.id = po.supplier_id
     where po.status in ('received', 'partial') and ${day}::date between $1::date and $2::date
-    order by ${day} desc, po.id desc`, [from, to]).then((rows) => rows.map((r) => ({ ...r, products: Math.round((r.total - r.vat - r.other) * 100) / 100 })));
+      and ($3::int is null or po.supplier_id = $3)
+      -- with a category chosen: the invoices holding at least one item of it
+      and ($4::int is null or exists (select 1 from jsonb_array_elements(po.items) i where (i->>'product_id') ~ '^[0-9]+$' and ${inCategory(`(i->>'product_id')::int`, '$4')}))
+    order by ${day} desc, po.id desc`, [from, to, ...poFilters(c)]).then((rows) => rows.map((r) => ({ ...r, products: Math.round((r.total - r.vat - r.other) * 100) / 100 })));
 }
 reports.get('/purchases', requireStaff('manager'), async (c) => c.json(await purchasesReport(c)));
 reports.get('/purchases/export', requireStaff('manager'), async (c) => {
   const rows = (await purchasesReport(c)).map(({ id, ...r }) => r);
   return c.body(toCsv(rows), 200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="purchases.csv"' });
+});
+
+/** Every item received in the period (optionally from one supplier, in one category): pieces, invoice price and real
+ *  cost (with its share of the invoice's VAT, delivery, discounts…), one line per item and supplier */
+async function purchasedItems(c) {
+  const { from, to } = range(c);
+  return query(`
+    with lines as (
+      select po.id po_id, coalesce(s.name, '') supplier, ${PO_DAY}::date d,
+        nullif(i->>'product_id', '')::int product_id, nullif(i->>'variation_id', '')::int variation_id, i->>'name' name, coalesce(i->>'sku', '') sku,
+        coalesce((i->>'received_qty')::numeric, 0) qty, coalesce((i->>'cost')::numeric, 0) cost,
+        case when coalesce((po.meta->>'subtotal')::numeric, 0) > 0 then po.total / (po.meta->>'subtotal')::numeric else 1 end factor
+      from purchase_orders po left join suppliers s on s.id = po.supplier_id, jsonb_array_elements(po.items) i
+      where po.status in ('received', 'partial') and ${PO_DAY}::date between $1::date and $2::date
+        and ($3::int is null or po.supplier_id = $3))
+    select l.product_id, l.variation_id, max(l.name) name, max(l.sku) sku, l.supplier,
+      sum(l.qty)::int qty, sum(l.qty * l.cost)::float8 amount, sum(l.qty * l.cost * l.factor)::float8 real_total,
+      count(distinct l.po_id)::int invoices, max(l.d)::text last_date
+    from lines l
+    where l.qty <> 0 and ($4::int is null or (l.product_id is not null and ${inCategory('l.product_id', '$4')}))
+    group by l.product_id, l.variation_id, l.supplier, case when l.product_id is null then l.name end
+    order by amount desc limit 3000`, [from, to, ...poFilters(c)]);
+}
+reports.get('/purchases/items', requireStaff('manager'), async (c) => c.json(await purchasedItems(c)));
+reports.get('/purchases/items/export', requireStaff('manager'), async (c) => {
+  const rows = (await purchasedItems(c)).map((r) => ({
+    item: r.name, sku: r.sku, supplier: r.supplier, pieces: r.qty, invoice_amount: Math.round(r.amount * 100) / 100,
+    cost_each: r.qty ? Math.round((r.real_total / r.qty) * 100) / 100 : '', total_with_vat_delivery: Math.round(r.real_total * 100) / 100, invoices: r.invoices, last_received: r.last_date,
+  }));
+  return c.body(toCsv(rows), 200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="items-bought.csv"' });
 });
 
 /** Products that did not sell in the period (dead stock) */
