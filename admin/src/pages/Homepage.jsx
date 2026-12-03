@@ -71,7 +71,11 @@ export default function Homepage() {
         </>} />
       <div className="space-y-4">
         <Card title="Big slides (top of the page)" actions={<Button size="sm" icon={Plus} onClick={() => setSlides([...slides, { key: `new${Date.now()}`, image: '', mobile: '', link: '/shop/', button: 'Shop Now' }])}>Add slide</Button>}>
-          <p className="mb-4 text-[13px] text-zinc-500">They change every 5 seconds. Computer picture: wide (about 1920 × 800). Phone picture: optional, taller; if empty the computer picture is used.</p>
+          <p className="mb-3 text-[13px] text-zinc-500">Each slide stays on screen the number of seconds chosen below (5 if empty). Computer picture: wide (about 1920 × 800). Phone picture: optional, taller; if empty the computer picture is used.</p>
+          <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-zinc-600">
+            Same time for every slide:
+            {[5, 7, 10, 15].map((n) => <Button key={n} size="sm" onClick={() => setSlides(slides.map((s) => ({ ...s, seconds: n })))}>{n} s</Button>)}
+          </div>
           <div className="space-y-4">
             {slides.map((s, i) => (
               <div key={s.key} className="rounded-md border border-zinc-200 p-3">
@@ -88,9 +92,13 @@ export default function Homepage() {
                   <ImageSlot label="Phone picture" url={s.mobile} tall onChange={(url) => setSlide(i, { mobile: url })} />
                 </div>
                 {s.mobile && <button className="mt-1 text-xs text-zinc-500 hover:text-red-600" onClick={() => setSlide(i, { mobile: '' })}>Remove phone picture</button>}
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="mt-3 grid gap-3 sm:grid-cols-[2fr_2fr_1fr]">
                   <Field label="Button text" hint="Empty = no button"><Input value={s.button} onChange={(e) => setSlide(i, { button: e.target.value })} /></Field>
                   <Field label="Button link" hint="e.g. /product-category/makeup/"><Input value={s.link} onChange={(e) => setSlide(i, { link: e.target.value })} /></Field>
+                  <Field label="Seconds on screen" hint="Before the next slide (1 to 60)">
+                    <Input type="number" min={1} max={60} step={1} value={s.seconds ?? 5}
+                      onChange={(e) => setSlide(i, { seconds: e.target.value === '' ? '' : Math.min(60, Math.max(1, Number(e.target.value) || 1)) })} />
+                  </Field>
                 </div>
               </div>
             ))}

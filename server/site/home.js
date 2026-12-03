@@ -131,6 +131,9 @@ export function applyHomeImages(html, saved) {
         + (s.mobile ? `@media(max-width:767px){.pdr-slide-${i} .pls-slide-image{background-image:url("${attr(s.mobile)}")!important}}` : '')).join('');
       const blocks = slides.map((s, i) => {
         let b = model.replace(/elementor-repeater-item-\w+/, `pdr-slide-${i}`);
+        // seconds this slide stays on screen, chosen in the dashboard (Swiper reads it on each slide; default 5 s)
+        const secs = Math.min(60, Math.max(1, Number(s.seconds) || 5));
+        b = b.replace('<div class="pls-slide ', `<div data-swiper-autoplay="${Math.round(secs * 1000)}" class="pls-slide `);
         b = s.button
           ? b.replace(BUTTON_RE, (_, href, rest) => `<a href="${attr(s.link || '#')}"${rest}>${esc(s.button)}</a>`)
           : b.replace(/<div class="pls-slide-button pls-button">[\s\S]*?<\/div>/, '');
