@@ -32,7 +32,7 @@ export async function widgetProducts(cfg) {
 }
 
 /** Rebuilds the cards inside a products-wrap element, keeping its exact surrounding whitespace */
-function fillGrid(html, start, products, { slider, images }) {
+export function fillGrid(html, start, products, { slider, images }) {
   const end = elementEnd(html, start);
   const block = html.slice(start, end);
   const open = block.slice(0, block.indexOf('>') + 1);

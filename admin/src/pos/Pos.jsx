@@ -6,7 +6,7 @@ import {
 import { api } from '../lib/api.js';
 import { money, dateTime, time, fullName } from '../lib/format.js';
 import { useAuth } from '../lib/auth.jsx';
-import { Button, Field, Input, Modal, Spinner, Thumb, cx, sized, useAction, useToast } from '../components/ui.jsx';
+import { Button, Field, Input, Modal, SortArrow, Spinner, Thumb, cx, sized, useAction, useToast } from '../components/ui.jsx';
 import { CustomerSearch } from '../components/pickers.jsx';
 import { printOrder } from '../components/Receipt.jsx';
 
@@ -16,6 +16,27 @@ const priceOf = (x) => {
     && (!x.sale_from || new Date(x.sale_from).getTime() <= now) && (!x.sale_to || new Date(x.sale_to).getTime() >= now);
   return { price: sale ? x.sale_price : x.regular_price ?? 0, regular: x.regular_price ?? 0, on_sale: sale };
 };
+// price and stock shown on a tile (a product with options: its lowest price, the stock of all its options)
+const shownPrice = (p) => (p.type === 'variable' ? Math.min(...(p.variations || []).filter((v) => v.regular_price != null && priceOf(v).price > 0).map((v) => priceOf(v).price), Infinity) : priceOf(p).price);
+const shownStock = (p) => (p.type === 'variable' ? (p.variations || []).reduce((s, v) => s + (v.manage_stock ? Math.max(0, v.stock_quantity) : 0), 0) : p.manage_stock ? p.stock_quantity : null);
+const byName = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+// "name" A→Z, "-name" Z→A, "price" low→high, "-price", "stock", "-stock", "-sales" best sellers; empty values go last
+const SORTS = [['name', 'Name'], ['price', 'Price'], ['stock', 'Stock']];
+function sortProducts(list, sort) {
+  const desc = sort.startsWith('-');
+  const key = sort.replace(/^-/, '');
+  const val = key === 'price' ? shownPrice : key === 'stock' ? shownStock : key === 'sales' ? (p) => p.total_sales || 0 : null;
+  return [...list].sort((a, b) => {
+    if (val) {
+      const x = val(a); const y = val(b);
+      const bad = (n) => n == null || !Number.isFinite(n) || (key === 'price' && n <= 0); // no price / 0: at the end
+      if (bad(x) !== bad(y)) return bad(x) ? 1 : -1;
+      if (!bad(x) && x !== y) return desc ? y - x : x - y;
+      return byName.compare(a.name, b.name);
+    }
+    return desc ? byName.compare(b.name, a.name) : byName.compare(a.name, b.name);
+  });
+}
 const onSale = (p) => (p.type === 'variable' ? (p.variations || []).some((v) => priceOf(v).on_sale) : priceOf(p).on_sale);
 const initials = (name) => (name || '').split(/\s+/).filter((w) => /^[a-z0-9]/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 // code shown on a product: its own SKU / barcode, or the one shared by its options
@@ -271,6 +292,11 @@ export default function Pos() {
   const [note, setNote] = useState(saved?.note || '');
   const [sending, setSending] = useState(false);
   const [view, setViewState] = useState(() => { try { return localStorage.getItem('poudre_pos_view') || 'grid'; } catch { return 'grid'; } });
+  const [sort, setSortState] = useState(() => { try { return localStorage.getItem('poudre_pos_sort') || 'name'; } catch { return 'name'; } });
+  const setSort = (v) => { setSortState(v); try { localStorage.setItem('poudre_pos_sort', v); } catch { /* storage unavailable */ } };
+  // click once: A→Z / low→high, click again: the other way
+  const toggleSort = (key) => setSort(sort === key ? `-${key}` : key);
+  const sortDir = (key) => (sort === key ? 'asc' : sort === `-${key}` ? 'desc' : null);
   const setView = (v) => { setViewState(v); try { localStorage.setItem('poudre_pos_view', v); } catch { /* storage unavailable */ } };
   const [queued, setQueued] = useState(() => readQueue().length);
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -380,8 +406,8 @@ export default function Pos() {
         return words.every((w) => hay.includes(w));
       });
     }
-    return list;
-  }, [catalog, q, cat]);
+    return sortProducts(list, sort);
+  }, [catalog, q, cat, sort]);
 
   const addLine = useCallback((product, variation = null, qty = 1) => {
     if (product.type === 'variable' && !variation) { setPicker(product); return; }
@@ -534,11 +560,22 @@ export default function Pos() {
       <div className="flex min-h-0 flex-1">
         {/* Catalogue */}
         <section className={cx('min-w-0 flex-1 flex-col', mobileView === 'cart' ? 'hidden md:flex' : 'flex')}>
-          <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-zinc-200 bg-white px-3 py-2">
+          <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2">
+          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
             <button onClick={() => setCat(null)} className={cx('whitespace-nowrap rounded-full px-3 py-1 text-[13px]', !cat ? 'bg-zinc-900 text-white' : 'bg-zinc-100 hover:bg-zinc-200')}>All</button>
             {topCats.map((c) => (
               <button key={c.id} onClick={() => setCat(c.id)} className={cx('whitespace-nowrap rounded-full px-3 py-1 text-[13px]', cat === c.id ? 'bg-zinc-900 text-white' : 'bg-zinc-100 hover:bg-zinc-200')}>{c.name}</button>
             ))}
+          </div>
+            <div className="flex shrink-0 items-center gap-1 border-l border-zinc-200 pl-2" role="group" aria-label="Sort">
+              <span className="text-[12px] text-zinc-400">Sort</span>
+              {SORTS.map(([key, label]) => (
+                <button key={key} type="button" onClick={() => toggleSort(key)} title={`Sort by ${label.toLowerCase()} (click again to reverse)`}
+                  className={cx('flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[13px]', sortDir(key) ? 'bg-zinc-900 text-white' : 'bg-zinc-100 hover:bg-zinc-200')}>
+                  {label}<span className="text-[10px]">{sortDir(key) === 'asc' ? '▲' : sortDir(key) === 'desc' ? '▼' : ''}</span>
+                </button>
+              ))}
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3" onScroll={(e) => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 400) setLimit((l) => l + 60); }}>
             {done && (
@@ -550,12 +587,18 @@ export default function Pos() {
             {view === 'table' ? (
               <table className="w-full border-collapse bg-white text-left text-[14px]">
                 <thead className="sticky top-0 z-10 bg-zinc-50 text-xs font-medium text-zinc-500">
-                  <tr><th className="w-12 px-2 py-2" /><th className="px-2 py-2">Product</th><th className="px-2 py-2">SKU / barcode</th><th className="px-2 py-2 text-right">Stock</th><th className="px-2 py-2 text-right">Price</th></tr>
+                  <tr>
+                    <th className="w-12 px-2 py-2" />
+                    <th className="px-2 py-2"><button type="button" onClick={() => toggleSort('name')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('name') && 'text-zinc-900')}>Product <SortArrow dir={sortDir('name')} /></button></th>
+                    <th className="px-2 py-2">SKU / barcode</th>
+                    <th className="px-2 py-2 text-right"><button type="button" onClick={() => toggleSort('stock')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('stock') && 'text-zinc-900')}>Stock <SortArrow dir={sortDir('stock')} /></button></th>
+                    <th className="px-2 py-2 text-right"><button type="button" onClick={() => toggleSort('price')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('price') && 'text-zinc-900')}>Price <SortArrow dir={sortDir('price')} /></button></th>
+                  </tr>
                 </thead>
                 <tbody>
                   {results.slice(0, limit).map((p) => {
-                    const pr = p.type === 'variable' ? Math.min(...(p.variations || []).filter((v) => v.regular_price != null).map((v) => priceOf(v).price), Infinity) : priceOf(p).price;
-                    const stock = p.type === 'variable' ? (p.variations || []).reduce((s, v) => s + (v.manage_stock ? Math.max(0, v.stock_quantity) : 0), 0) : p.manage_stock ? p.stock_quantity : null;
+                    const pr = shownPrice(p);
+                    const stock = shownStock(p);
                     return (
                       <tr key={p.id} onClick={() => addLine(p)} className="cursor-pointer border-b border-zinc-100 hover:bg-zinc-50">
                         <td className="px-2 py-1.5">{p.image ? <img src={sized(p.image, 150)} alt="" loading="lazy" className="h-10 w-10 rounded border border-zinc-200 object-contain" /> : <span className="flex h-10 w-10 items-center justify-center rounded border border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-400">{initials(p.name)}</span>}</td>
@@ -571,8 +614,8 @@ export default function Pos() {
             ) : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
               {results.slice(0, limit).map((p) => {
-                const pr = p.type === 'variable' ? Math.min(...(p.variations || []).filter((v) => v.regular_price != null).map((v) => priceOf(v).price), Infinity) : priceOf(p).price;
-                const stock = p.type === 'variable' ? (p.variations || []).reduce((s, v) => s + (v.manage_stock ? Math.max(0, v.stock_quantity) : 0), 0) : p.manage_stock ? p.stock_quantity : null;
+                const pr = shownPrice(p);
+                const stock = shownStock(p);
                 const out = p.type === 'variable' ? !(p.variations || []).some((v) => (v.manage_stock ? v.stock_quantity > 0 : v.stock_status !== 'outofstock')) : p.manage_stock ? p.stock_quantity <= 0 : p.stock_status === 'outofstock';
                 return (
                   <button key={p.id} onClick={() => addLine(p)} className="flex flex-col overflow-hidden rounded-md border border-zinc-200 bg-white text-left transition hover:border-zinc-900">

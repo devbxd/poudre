@@ -192,7 +192,13 @@ export function Pagination({ page, perPage, total, onChange }) {
 
 /** Simple table. columns: [{key, label, render, align, width, className, mobile: false = hidden on phones}] */
 /** rowHref(row): each cell becomes a real link, so right-click → "Open in new tab", Ctrl+click and middle-click work */
-export function Table({ columns, rows, onRowClick, rowHref, selectable, selected, onSelect, rowKey = 'id', empty, dense }) {
+/** ↑ ascending, ↓ descending, faint ↕ when the column can be sorted but is not */
+export function SortArrow({ dir }) {
+  return <span className={cx('text-[11px] leading-none', dir ? 'text-zinc-900' : 'text-zinc-300')}>{dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : '↕'}</span>;
+}
+
+/** sort / onSort: the current sort ("price" or "-price") and what to call with the new one; columns with `sort` get a clickable title */
+export function Table({ columns, rows, onRowClick, rowHref, selectable, selected, onSelect, rowKey = 'id', empty, dense, sort, onSort }) {
   const all = rows.length > 0 && rows.every((r) => selected?.has(r[rowKey]));
   const some = rows.some((r) => selected?.has(r[rowKey]));
   return (
@@ -209,9 +215,21 @@ export function Table({ columns, rows, onRowClick, rowHref, selectable, selected
                 }} />
               </th>
             )}
-            {columns.map((c) => (
-              <th key={c.key} style={{ width: c.width }} className={cx('px-4 py-2.5 font-medium whitespace-nowrap', c.align === 'right' && 'text-right', c.mobile === false && 'hidden sm:table-cell', c.headClassName)}>{c.label}</th>
-            ))}
+            {columns.map((c) => {
+              // sortable column: click the title to sort A→Z / low→high, click again for the other way
+              const s = c.sort && sort ? (sort === c.sort ? 'asc' : sort === `-${c.sort}` ? 'desc' : null) : null;
+              return (
+                <th key={c.key} style={{ width: c.width }} aria-sort={s ? (s === 'asc' ? 'ascending' : 'descending') : undefined}
+                  className={cx('px-4 py-2.5 font-medium whitespace-nowrap', c.align === 'right' && 'text-right', c.mobile === false && 'hidden sm:table-cell', c.headClassName)}>
+                  {c.sort && onSort ? (
+                    <button type="button" title="Sort" onClick={() => onSort(s === 'asc' ? `-${c.sort}` : c.sort)}
+                      className={cx('inline-flex items-center gap-1 rounded hover:text-zinc-900', s && 'text-zinc-900')}>
+                      {c.label}<SortArrow dir={s} />
+                    </button>
+                  ) : c.label}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

@@ -13,10 +13,23 @@ export async function skeleton(name) {
 }
 
 let popupBlock;
+// the search popup's product row was a frozen copy of the old site (the same 4 products for everyone, no photos):
+// it now shows the shop's real best sellers with their photos, refreshed every 10 minutes
 async function searchPopupBlock() {
-  // the "trending products" block of the search popup is kept as on the original site for now
   if (popupBlock === undefined) popupBlock = await readFile(templateFile('search_popup_block.html'), 'utf8').catch(() => '');
-  return popupBlock;
+  if (!popupBlock) return '';
+  return cached('search-popup-products', 600000, async () => {
+    try {
+      const { widgetProducts, fillGrid } = await import('./home.js');
+      const products = (await widgetProducts({ data_source: 'best_selling', limit: 8 })).filter((p) => (typeof p.images === 'string' ? JSON.parse(p.images) : p.images || []).length);
+      const at = popupBlock.indexOf('<div class="products products-wrap');
+      if (!products.length || at < 0) return '';
+      return fillGrid(popupBlock, at, products, { slider: true, images: { count: 99 } }).replace('<h2>Recently Viewed Products</h2>', '<h2>Best Sellers</h2>');
+    } catch (e) {
+      console.error('search popup products', e.message);
+      return ''; // better nothing than placeholders
+    }
+  });
 }
 
 /**

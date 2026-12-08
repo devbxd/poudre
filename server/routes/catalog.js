@@ -45,8 +45,14 @@ catalog.get('/products', requireStaff(), async (c) => {
   if (f.issue === 'no_sku') w.parts.push(`(p.sku is null or p.sku = '')`);
   if (f.issue === 'no_price') w.parts.push(`p.type <> 'variable' and coalesce(p.regular_price, 0) = 0`);
   if (f.issue === 'no_cost') w.parts.push(`p.purchase_price is null`);
-  const sorts = { name: 'p.name asc', '-name': 'p.name desc', price: 'p.regular_price asc nulls last', '-price': 'p.regular_price desc nulls last',
-    stock: 'p.stock_quantity asc nulls last', '-stock': 'p.stock_quantity desc nulls last', '-sales': 'p.total_sales desc', '-created': 'p.created_at desc', '-updated': 'p.updated_at desc', menu: 'p.menu_order asc, p.name asc' };
+  // sorted by what the list shows: a product with options by its lowest price and by the stock of all its options
+  // a price of 0 (option never priced) counts as no price: at the end, not first of "low → high"
+  const PRICE = `(case when p.type = 'variable' then (select min(nullif(coalesce(v.sale_price, v.regular_price), 0)) from variations v where v.product_id = p.id) else nullif(coalesce(p.sale_price, p.regular_price), 0) end)`;
+  const STOCK = `(case when p.type = 'variable' and exists (select 1 from variations v where v.product_id = p.id) then (select sum(v.stock_quantity) from variations v where v.product_id = p.id) when p.manage_stock then p.stock_quantity end)`;
+  const NAME = `lower(p.name)`;
+  const sorts = { name: `${NAME} asc, p.id`, '-name': `${NAME} desc, p.id`, price: `${PRICE} asc nulls last, ${NAME}`, '-price': `${PRICE} desc nulls last, ${NAME}`,
+    stock: `${STOCK} asc nulls last, ${NAME}`, '-stock': `${STOCK} desc nulls last, ${NAME}`, status: `p.status asc, ${NAME}`, '-status': `p.status desc, ${NAME}`,
+    sales: `p.total_sales asc, ${NAME}`, '-sales': `p.total_sales desc, ${NAME}`, created: 'p.created_at asc', '-created': 'p.created_at desc', '-updated': 'p.updated_at desc', menu: 'p.menu_order asc, p.name asc' };
   const order = sorts[f.sort] || 'p.created_at desc';
   const [{ total }] = await query(`select count(*)::int total from products p ${w.sql}`, w.params);
   const rows = await query(`

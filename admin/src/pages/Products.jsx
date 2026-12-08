@@ -110,9 +110,9 @@ export default function Products() {
           <Select value={f.issue || ''} onChange={(e) => setF({ issue: e.target.value })} className="w-40">
             <option value="">Data issues…</option><option value="no_image">No image</option><option value="no_sku">No SKU / barcode</option><option value="no_price">No price</option><option value="no_cost">No cost price</option>
           </Select>
-          <Select value={f.sort || ''} onChange={(e) => setF({ sort: e.target.value })} className="w-40">
+          <Select value={f.sort || ''} onChange={(e) => setF({ sort: e.target.value })} className="w-48">
             <option value="">Newest first</option><option value="-updated">Recently edited</option><option value="name">Name A–Z</option><option value="-sales">Best sellers</option>
-            <option value="price">Price low → high</option><option value="-price">Price high → low</option><option value="stock">Stock low → high</option>
+            <option value="-name">Name Z–A</option><option value="price">Price low → high</option><option value="-price">Price high → low</option><option value="stock">Stock low → high</option><option value="-stock">Stock high → low</option><option value="sales">Least sold</option><option value="status">Status A–Z</option><option value="-status">Status Z–A</option><option value="created">Oldest first</option>
           </Select>
           {(f.q || f.category || f.brand || f.stock || f.issue || f.supplier || f.online) && <Button variant="ghost" size="sm" onClick={() => setF({ q: '', category: '', brand: '', stock: '', issue: '', supplier: '', online: '' })}>Clear</Button>}
         </div>
@@ -144,9 +144,10 @@ export default function Products() {
             <Table
               rows={data.items} selectable={can('manager')} selected={selected} onSelect={setSelected}
               onRowClick={(p) => navigate(`/products/${p.id}`)} rowHref={(p) => `/products/${p.id}`}
+              sort={f.sort || '-created'} onSort={(sort) => setF({ sort, page: '1' })}
               empty={<Empty icon={Package} title="No products found" text="Try other filters or add a new product." />}
               columns={[
-                { key: 'name', label: 'Product', render: (p) => (
+                { key: 'name', label: 'Product', sort: 'name', render: (p) => (
                   <div className="flex items-center gap-3">
                     <Thumb src={p.image} size={40} />
                     <div className="min-w-0 max-w-[340px]">
@@ -159,12 +160,12 @@ export default function Products() {
                     </div>
                   </div>
                 ) },
-                { key: 'status', label: 'Status', mobile: false, render: (p) => <Badge tone={STATUS[p.status]?.tone}>{STATUS[p.status]?.label}</Badge> },
-                { key: 'stock', label: 'Stock', render: (p) => <StockCell p={p} /> },
-                { key: 'price', label: 'Price', render: (p) => <span className="num whitespace-nowrap"><PriceCell p={p} /></span> },
+                { key: 'status', label: 'Status', sort: 'status', mobile: false, render: (p) => <Badge tone={STATUS[p.status]?.tone}>{STATUS[p.status]?.label}</Badge> },
+                { key: 'stock', label: 'Stock', sort: 'stock', render: (p) => <StockCell p={p} /> },
+                { key: 'price', label: 'Price', sort: 'price', render: (p) => <span className="num whitespace-nowrap"><PriceCell p={p} /></span> },
                 { key: 'categories', label: 'Category', mobile: false, render: (p) => <span className="block max-w-[180px] truncate text-zinc-600">{p.categories.map((c) => c.name).join(', ') || <span className="text-amber-700">None</span>}</span> },
                 { key: 'brand', label: 'Brand', mobile: false, render: (p) => <span className="text-zinc-600">{p.brands[0]?.name || '—'}</span> },
-                { key: 'sales', label: 'Sold', mobile: false, align: 'right', render: (p) => int(p.total_sales) },
+                { key: 'sales', label: 'Sold', sort: 'sales', mobile: false, align: 'right', render: (p) => int(p.total_sales) },
               ]}
             />
             <Pagination page={data.page} perPage={data.per_page} total={data.total} onChange={(page) => setF({ page: String(page) })} />
