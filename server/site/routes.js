@@ -38,6 +38,7 @@ function filters(c, page) {
     min_price: q.min_price !== undefined && q.min_price !== '' ? Number(q.min_price) : undefined,
     max_price: q.max_price !== undefined && q.max_price !== '' ? Number(q.max_price) : undefined,
     filter_size: q.filter_size || undefined,
+    filter_brand: q.filter_brand || undefined,
   };
 }
 

@@ -74,7 +74,7 @@ export default function Customers() {
             <Table rows={data.items} onRowClick={(c) => navigate(`/customers/${c.id}`)} rowHref={(c) => `/customers/${c.id}`} selectable={can('manager')} selected={selected} onSelect={setSelected}
               empty={<Empty icon={Users} title="No customers found" />}
               columns={[
-                { key: 'name', label: 'Customer', render: (c) => <div><div className="font-medium">{fullName(c) || <span className="text-zinc-400">No name</span>}</div>{c.tags?.length > 0 && <div className="text-xs text-zinc-500">{c.tags.join(', ')}</div>}</div> },
+                { key: 'name', label: 'Customer', render: (c) => <div><div className="font-medium">{fullName(c) || <span className="text-zinc-400" title="Signed up with the newsletter form, which only asks for the e-mail (and date of birth)">{c.order_count ? 'No name' : 'Newsletter sign-up'}</span>}</div>{c.tags?.length > 0 && <div className="text-xs text-zinc-500">{c.tags.join(', ')}</div>}</div> },
                 { key: 'contact', label: 'Contact', mobile: false, render: (c) => <div className="text-zinc-600"><div>{c.phone}</div><div className="text-xs">{c.email}</div></div> },
                 { key: 'city', label: 'City', mobile: false, render: (c) => c.city || '—' },
                 { key: 'order_count', label: 'Orders', align: 'right' },

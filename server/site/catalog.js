@@ -40,6 +40,9 @@ export const categoryUrl = (cats, cat) => `/product-category/${categoryPath(cats
 /** Every product visible in the shop, with what sorting and filtering need (cached briefly). */
 const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
+/** brands for the "Brand" filter (id, name, slug), kept a minute */
+const shopBrands = () => cached('shop-brands', 60000, () => query('select id, name, slug from brands where visible order by name'));
+
 async function visibleProducts() {
   return cached('visible-products', 120000, async () => {
     const rows = await query(`
@@ -69,12 +72,14 @@ async function visibleProducts() {
   });
 }
 
-const ORDERBY = ['menu_order', 'popularity', 'rating', 'date', 'price', 'price-desc'];
+const ORDERBY = ['menu_order', 'title', 'title-desc', 'popularity', 'rating', 'date', 'price', 'price-desc'];
 
 function sortProducts(list, orderby, search) {
   const s = [...list];
   const desc = (k) => (a, b) => (b[k] ?? -Infinity) - (a[k] ?? -Infinity);
   switch (orderby) {
+    case 'title': return s.sort((a, b) => byName(a.lname, b.lname) || a.id - b.id);
+    case 'title-desc': return s.sort((a, b) => byName(b.lname, a.lname) || b.id - a.id);
     case 'popularity': return s.sort((a, b) => desc('total_sales')(a, b) || b.id - a.id);
     case 'rating': return s.sort((a, b) => desc('average_rating')(a, b) || desc('rating_count')(a, b) || b.id - a.id);
     case 'date': return s.sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id);
@@ -111,6 +116,10 @@ export async function queryCatalog(q) {
     const words = fold(q.search).split(/\s+/).filter(Boolean);
     list = list.filter((p) => words.every((w) => p.haystack.includes(w)));
   }
+  const brandRows = await shopBrands();
+  const beforeBrand = list;
+  const brandWanted = q.filter_brand ? brandRows.find((b) => b.slug === q.filter_brand) : null;
+  if (q.filter_brand) list = brandWanted ? list.filter((p) => p.brands.includes(brandWanted.id)) : [];
   // the price widget shows the range before the price filter itself is applied
   const beforePrice = list;
   const taxonomies = await attributeTaxonomies();
@@ -140,6 +149,11 @@ export async function queryCatalog(q) {
   return {
     total, pages, page, orderby, products: await productsByIds(ids),
     priceRange: prices.length ? [Math.floor(Math.min(...prices) / 10) * 10, Math.ceil(Math.max(...prices) / 10) * 10] : [0, 0],
+    brands: (() => {
+      const n = new Map();
+      for (const p of beforeBrand) for (const id of p.brands) n.set(id, (n.get(id) || 0) + 1);
+      return brandRows.filter((b) => n.has(b.id)).map((b) => ({ ...b, count: n.get(b.id) })).sort((a, b) => byName(a.name, b.name));
+    })(),
     sizes: [...new Map([...sizeNames].map((name) => [sizeSlug(name), { name, slug: sizeSlug(name) }])).values()].sort((a, b) => byName(a.name, b.name)),
   };
 }
@@ -157,7 +171,7 @@ function productsView(currentUrl, view) {
 }
 
 function orderbyOptions(orderby) {
-  const labels = [['menu_order', 'Default'], ['popularity', 'Popularity'], ['rating', 'Average rating'], ['date', 'Latest'], ['price', 'Price: low to high'], ['price-desc', 'Price: high to low']];
+  const labels = [['menu_order', 'Default'], ['title', 'Name: A to Z'], ['title-desc', 'Name: Z to A'], ['popularity', 'Popularity'], ['rating', 'Average rating'], ['date', 'Latest'], ['price', 'Price: low to high'], ['price-desc', 'Price: high to low']];
   return labels.map(([v, l]) => `\t\t\t\t\t<option value="${v}" ${v === orderby ? " selected='selected'" : ''}>${l}</option>\n`).join('');
 }
 
@@ -184,10 +198,23 @@ function pagination(base, query, page, pages) {
   return `<div class="pls-pagination default"  aria-label="Product Pagination">\n\t<ul class='page-numbers'>\n${items.join('\n')}\n</ul>\n</div>`;
 }
 
-function sizeWidget(action, sizes, selected) {
+/** hidden inputs keeping the other filters chosen (brand, size, price, sorting) when one form is sent */
+function keepFilters(q, skip) {
+  const keep = { filter_brand: q.filter_brand, filter_size: q.filter_size, min_price: q.min_price, max_price: q.max_price, orderby: q.orderby };
+  return Object.entries(keep).filter(([k, v]) => !skip.includes(k) && v != null && v !== '').map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(String(v))}" />`).join('');
+}
+
+/** "Brand" list: the brands of the products on screen, with how many each has; choosing one shows only that brand */
+function brandWidget(action, brands, q) {
+  if (q.brand || (!brands.length && !q.filter_brand)) return ''; // a brand page is one brand already
+  const opts = brands.map((b) => `<option value="${esc(b.slug)}" ${b.slug === q.filter_brand ? 'selected="selected"' : ''}>${esc(b.name)} (${b.count})</option>`).join('');
+  return `<div id="pdr-brand-filter" class="widget woocommerce widget_layered_nav woocommerce-widget-layered-nav"><h3 class="widget-title">Brand</h3><form method="get" action="${action}" class="woocommerce-widget-layered-nav-dropdown"><select name="filter_brand" class="woocommerce-widget-layered-nav-dropdown pdr-brand-select" onchange="this.form.submit()"><option value="">All brands</option>${opts}</select>${keepFilters(q, ['filter_brand'])}</form></div>`;
+}
+
+function sizeWidget(action, sizes, selected, q = {}) {
   if (!sizes.length) return '';
   const opts = sizes.map((t) => `<option value="${esc(t.slug)}" ${t.slug === selected ? 'selected="selected"' : ''}>${esc(t.name)}</option>`).join('');
-  return `<div id="woocommerce_layered_nav-3" class="widget woocommerce widget_layered_nav woocommerce-widget-layered-nav"><h3 class="widget-title">Filter by</h3><form method="get" action="${action}" class="woocommerce-widget-layered-nav-dropdown"><select class="woocommerce-widget-layered-nav-dropdown dropdown_layered_nav_size"><option value="">Any Size</option>${opts}</select><input type="hidden" name="filter_size" value="${esc(selected || '')}" /></form></div>`;
+  return `<div id="woocommerce_layered_nav-3" class="widget woocommerce widget_layered_nav woocommerce-widget-layered-nav"><h3 class="widget-title">Filter by</h3><form method="get" action="${action}" class="woocommerce-widget-layered-nav-dropdown"><select class="woocommerce-widget-layered-nav-dropdown dropdown_layered_nav_size"><option value="">Any Size</option>${opts}</select><input type="hidden" name="filter_size" value="${esc(selected || '')}" />${keepFilters(q, ['filter_size', 'min_price', 'max_price'])}</form></div>`;
 }
 
 function priceWidget(action, [min, max], q) {
@@ -200,7 +227,7 @@ function priceWidget(action, [min, max], q) {
 \t\t\t<input type="text" id="min_price" name="min_price" value="${q.min_price ?? min}" data-min="${min}" placeholder="Min price" />
 \t\t\t<label class="screen-reader-text" for="max_price">Max price</label>
 \t\t\t<input type="text" id="max_price" name="max_price" value="${q.max_price ?? max}" data-max="${max}" placeholder="Max price" />
-\t\t\t${q.filter_size ? `<input type="hidden" name="filter_size" value="${esc(q.filter_size)}" />` : ''}\t\t\t<button type="submit" class="button">Filter</button>
+\t\t\t${keepFilters(q, ['min_price', 'max_price'])}\t\t\t<button type="submit" class="button">Filter</button>
 \t\t\t<div class="price_label" style="display:none;">
 \t\t\t\tPrice: <span class="from"></span> &mdash; <span class="to"></span>
 \t\t\t</div>
@@ -267,7 +294,7 @@ export async function renderArchive(ctx) {
     ? `${gridOpen}${cards}\t</div>\n${pagination(ctx.base, ctx.pageQuery || '', res.page, res.pages)}`
     : '<div class="woocommerce-no-products-found">\n\t\n\t<div class="woocommerce-info" role="status">\n\t\tNo products were found matching your selection.\t</div>\n</div>\n';
   const hidden = ctx.search != null ? `<input type="hidden" name="s" value="${esc(ctx.search)}" /><input type="hidden" name="post_type" value="product" />` : '';
-  const sidebar = `\t\t${sizeWidget(ctx.base, res.sizes, q.filter_size)}${priceWidget(ctx.base, res.priceRange, q)}${await categoriesWidget(q.category)}`;
+  const sidebar = `\t\t${brandWidget(ctx.base, res.brands, q)}${sizeWidget(ctx.base, res.sizes, q.filter_size, q)}${priceWidget(ctx.base, res.priceRange, q)}${await categoriesWidget(q.category)}`;
   return {
     res,
     html: fill(await template(), {
