@@ -342,9 +342,15 @@ for (const [path, table, cols, extra] of [
       ${q ? 'where lower(x.name) like $1' : ''} order by x.name ${path === 'tags' && !q ? 'limit 500' : ''}`, q ? [`%${q.toLowerCase()}%`] : []);
     return c.json(rows);
   });
+  // one name = one brand (two "Essence" split its products in two lists on the website)
+  const sameName = async (name, id = 0) => {
+    const [dup] = await query(`select name from ${table} where lower(trim(name)) = lower(trim($1)) and id <> $2 limit 1`, [String(name || ''), id]);
+    if (dup) fail(400, `"${dup.name}" already exists: choose it instead of making a second one`);
+  };
   catalog.post(`/${path}`, requireStaff('manager'), async (c) => {
     const body = await c.req.json();
     if (!body.name?.trim()) fail(400, 'Name is required');
+    await sameName(body.name);
     const data = pick(body, cols, ['terms']);
     data.slug = await uniqueSlug(table, body.slug || body.name);
     return c.json(await tx((t) => insertRow(t, table, data)), 201);
@@ -352,6 +358,7 @@ for (const [path, table, cols, extra] of [
   catalog.put(`/${path}/:id`, requireStaff('manager'), async (c) => {
     const id = Number(c.req.param('id'));
     const body = await c.req.json();
+    if (body.name !== undefined) await sameName(body.name, id);
     const data = pick(body, cols, ['terms']);
     if (body.slug !== undefined) data.slug = await uniqueSlug(table, body.slug || body.name, id);
     return c.json(await tx((t) => updateRow(t, table, id, data, { touch: false })));

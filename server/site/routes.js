@@ -107,6 +107,12 @@ site.get('/product-category/*', async (c) => {
 for (const [prefix, table, link, tax] of [['brand', 'brands', 'product_brands', 'product_brand'], ['product-tag', 'tags', 'product_tags', 'product_tag']]) {
   const handler = async (c) => {
     const [row] = await query(`select * from ${table} where slug = $1`, [c.req.param('slug')]);
+    if (!row) {
+      // a merged duplicate (/brand/essence-2/) leads to the brand that was kept (/brand/essence/)
+      const base = c.req.param('slug').replace(/-\d+$/, '');
+      const [kept] = base !== c.req.param('slug') ? await query(`select slug from ${table} where slug = $1`, [base]) : [];
+      if (kept) return c.redirect(`/${prefix}/${kept.slug}/`, 301);
+    }
     if (!row || row.visible === false) return c.notFound();
     const page = Number(c.req.param('page') || 1);
     return archivePage(c, {
