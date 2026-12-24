@@ -1,11 +1,19 @@
 // Dashboard & POS offline shell: the app itself opens without a connection (the POS then works from the products
 // and sales kept on the device). Pages: network first, falling back to the saved copy. Built files: saved once.
 // API calls are never cached here — sales are handled by the POS offline queue.
-const CACHE = 'poudre-dashboard-v1';
+// Changing CACHE forces every open dashboard / POS to reload on the new version (2026-12-24: the owner kept running a
+// copy from before the outage: no POS sorting, old purchase-order scan). The POS cart is kept on the device.
+const CACHE = 'poudre-dashboard-v2';
 
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.add('/dashboard/'))); });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(async (keys) => {
+    const old = keys.filter((k) => k !== CACHE);
+    await Promise.all(old.map((k) => caches.delete(k)));
+    await self.clients.claim();
+    // an older copy was in use: reload the open tabs so they run the new version now (not on a first install)
+    if (old.length) for (const w of await self.clients.matchAll({ type: 'window' })) w.navigate(w.url).catch(() => {});
+  }));
 });
 
 self.addEventListener('fetch', (e) => {

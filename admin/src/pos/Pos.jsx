@@ -21,7 +21,7 @@ const shownPrice = (p) => (p.type === 'variable' ? Math.min(...(p.variations || 
 const shownStock = (p) => (p.type === 'variable' ? (p.variations || []).reduce((s, v) => s + (v.manage_stock ? Math.max(0, v.stock_quantity) : 0), 0) : p.manage_stock ? p.stock_quantity : null);
 const byName = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 // "name" A→Z, "-name" Z→A, "price" low→high, "-price", "stock", "-stock", "-sales" best sellers; empty values go last
-const SORTS = [['name', 'Name'], ['price', 'Price'], ['stock', 'Stock']];
+const SORTS = [['name', 'Name'], ['code', 'Barcode'], ['price', 'Price'], ['stock', 'Stock']];
 function sortProducts(list, sort) {
   const desc = sort.startsWith('-');
   const key = sort.replace(/^-/, '');
@@ -33,6 +33,12 @@ function sortProducts(list, sort) {
       if (bad(x) !== bad(y)) return bad(x) ? 1 : -1;
       if (!bad(x) && x !== y) return desc ? y - x : x - y;
       return byName.compare(a.name, b.name);
+    }
+    if (key === 'code') {
+      // by SKU / barcode, numbers in their natural order; products without a code go last
+      const x = String(code(a) || '').trim(); const y = String(code(b) || '').trim();
+      if (!x !== !y) return x ? -1 : 1;
+      return (desc ? byName.compare(y, x) : byName.compare(x, y)) || byName.compare(a.name, b.name);
     }
     return desc ? byName.compare(b.name, a.name) : byName.compare(a.name, b.name);
   });
@@ -367,10 +373,13 @@ export default function Pos() {
     const t = setInterval(sync, 20000);
     return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); clearInterval(t); };
   }, [sync]);
-  // tells the version check (main.jsx) not to reload the till in the middle of a sale
+  // tells the version check (main.jsx) not to reload the till in the middle of a sale. The cart itself is kept on the
+  // device and comes back after a reload, so an item forgotten in the cart no longer blocks updates for days: only
+  // paying, an open window, or a cart touched in the last 2 minutes (a sale going on) holds the reload back
   useEffect(() => {
-    window.__poudreBusy = cart.length > 0 || paying || !!picker || customOpen || discountOpen;
-  }, [cart.length, paying, picker, customOpen, discountOpen]);
+    window.__poudreBusy = paying || !!picker || customOpen || discountOpen;
+  }, [paying, picker, customOpen, discountOpen]);
+  useEffect(() => { window.__poudreCartAt = Date.now(); }, [cart]);
   const loadSession = useCallback(() => api.get('/pos/session').then(setSession).catch(() => setSession(null)), []);
   useEffect(() => { loadCatalog(); loadSession(); }, [loadCatalog, loadSession]);
   useEffect(() => { setLimit(60); }, [q, cat]);
@@ -590,7 +599,7 @@ export default function Pos() {
                   <tr>
                     <th className="w-12 px-2 py-2" />
                     <th className="px-2 py-2"><button type="button" onClick={() => toggleSort('name')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('name') && 'text-zinc-900')}>Product <SortArrow dir={sortDir('name')} /></button></th>
-                    <th className="px-2 py-2">SKU / barcode</th>
+                    <th className="px-2 py-2"><button type="button" onClick={() => toggleSort('code')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('code') && 'text-zinc-900')}>SKU / barcode <SortArrow dir={sortDir('code')} /></button></th>
                     <th className="px-2 py-2 text-right"><button type="button" onClick={() => toggleSort('stock')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('stock') && 'text-zinc-900')}>Stock <SortArrow dir={sortDir('stock')} /></button></th>
                     <th className="px-2 py-2 text-right"><button type="button" onClick={() => toggleSort('price')} className={cx('inline-flex items-center gap-1 hover:text-zinc-900', sortDir('price') && 'text-zinc-900')}>Price <SortArrow dir={sortDir('price')} /></button></th>
                   </tr>

@@ -102,7 +102,8 @@ async function checkForUpdate() {
     const html = await (await fetch('/dashboard/', { cache: 'no-store' })).text();
     const served = (html.match(/\/dashboard\/assets\/index-[^"']+\.js/) || [])[0];
     if (!served || served === mine) return;
-    if (location.pathname.startsWith('/dashboard/pos') && !window.__poudreBusy) { location.reload(); return; }
+    const selling = window.__poudreBusy || Date.now() - (window.__poudreCartAt || 0) < 2 * 60e3;
+    if (location.pathname.startsWith('/dashboard/pos') && !selling) { location.reload(); return; }
     if (updateBar) return;
     updateBar = document.createElement('div');
     updateBar.setAttribute('role', 'status');
